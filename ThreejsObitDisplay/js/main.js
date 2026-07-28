@@ -6,7 +6,8 @@ import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 
 const dracoLoader = new DRACOLoader();
-dracoLoader.setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/libs/draco/');
+// 解码器改用本地(随项目部署)，与 plugins/three 一致，离线/服务器可用
+dracoLoader.setDecoderPath('plugins/three/examples/jsm/libs/draco/');
 
 // ===== 场景 =====
 const container = document.getElementById('canvas-container');
@@ -75,6 +76,8 @@ let currentModel = null;
 let modelVertices = 0;
 let modelFaces = 0;
 let originalMaterials = new Map();
+let lastObjectURL = null;   // 上传模型用的对象 URL，加载完释放
+const wireframeMat = new THREE.MeshBasicMaterial({ color: 0x6ab0ff, wireframe: true, side: THREE.DoubleSide });
 
 // ===== UI =====
 const ui = {
@@ -135,6 +138,10 @@ function fitCameraToModel(model) {
     ground.position.y = box.min.y;
     gridHelper.position.y = box.min.y;
 
+    // 坐标轴随模型大小自适应：放在模型中心，长度 = maxDim
+    axesHelper.position.copy(center);
+    axesHelper.scale.setScalar(maxDim / 2);
+
     // 调整相机近远裁剪面
     camera.near = maxDim * 0.001;
     camera.far = maxDim * 100;
@@ -164,20 +171,42 @@ function updateInfo() {
 }
 
 // ===== 模型加载 =====
+// 释放模型占用的 GPU 资源（geometry / material / texture），跳过共享的线框材质
+function disposeObject(obj) {
+    obj.traverse((child) => {
+        if (child.geometry) child.geometry.dispose();
+        // 线框模式下真实材质存在 originalMaterials 里，mesh.material 是共享的 wireframeMat
+        const orig = originalMaterials.get(child.uuid);
+        const mats = orig
+            ? (Array.isArray(orig) ? orig : [orig])
+            : (Array.isArray(child.material) ? child.material : [child.material]);
+        mats.forEach(m => {
+            if (!m || m === wireframeMat) return;
+            for (const key in m) {
+                const v = m[key];
+                if (v && v.isTexture) v.dispose();
+            }
+            m.dispose();
+        });
+    });
+}
+
 function setupModel(model) {
     // 移除旧模型
     if (currentModel) {
+        disposeObject(currentModel);
         scene.remove(currentModel);
         originalMaterials.clear();
     }
 
-    // 设置阴影并保存原始材质
+    // 设置阴影 + DoubleSide（兼容数组材质）并保存原始材质
     model.traverse((child) => {
         if (child.isMesh) {
             child.castShadow = true;
             child.receiveShadow = true;
+            const mats = Array.isArray(child.material) ? child.material : [child.material];
+            mats.forEach(m => { if (m) m.side = THREE.DoubleSide; });
             // 修复镜像模型法线反面问题
-            child.material.side = THREE.DoubleSide;
             const worldScale = new THREE.Vector3();
             child.getWorldScale(worldScale);
             if (worldScale.x * worldScale.y * worldScale.z < 0) {
@@ -204,8 +233,14 @@ function setupModel(model) {
     modelFaces = stats.faces;
     updateInfo();
 
+    // 若线框开关处于开启状态，对新模型应用
+    if (ui.showWireframe.checked) setWireframe(true);
+
     // 适配相机
     fitCameraToModel(model);
+
+    // 模型已载入内存，释放上传用的对象 URL
+    if (lastObjectURL) { URL.revokeObjectURL(lastObjectURL); lastObjectURL = null; }
 
     showLoading(false);
 }
@@ -282,7 +317,9 @@ function loadOBJ(url, filename) {
 
 function loadModelFromFile(file) {
     const ext = file.name.split('.').pop().toLowerCase();
+    if (lastObjectURL) { URL.revokeObjectURL(lastObjectURL); lastObjectURL = null; }
     const url = URL.createObjectURL(file);
+    lastObjectURL = url;
 
     if (ext === 'fbx') {
         loadFBX(url, file.name);
@@ -309,19 +346,17 @@ function loadModelFromURL(url, filename) {
 // ===== 线框模式 =====
 function setWireframe(enabled) {
     if (!currentModel) return;
+    // 复用同一个线框材质，兼容数组材质、保留原材质用于恢复
     currentModel.traverse((child) => {
-        if (child.isMesh) {
-            if (enabled) {
-                // 创建线框材质
-                child.material = new THREE.MeshBasicMaterial({
-                    color: 0x6ab0ff,
-                    wireframe: true,
-                });
-            } else {
-                // 恢复原始材质
-                const orig = originalMaterials.get(child.uuid);
-                if (orig) child.material = orig;
+        if (!child.isMesh) return;
+        if (enabled) {
+            if (!originalMaterials.has(child.uuid)) {
+                originalMaterials.set(child.uuid, child.material);
             }
+            child.material = wireframeMat;
+        } else {
+            const orig = originalMaterials.get(child.uuid);
+            if (orig) child.material = orig;
         }
     });
 }
@@ -436,7 +471,12 @@ const modelCandidates = [
 let defaultLoaded = false;
 
 function tryLoadDefault(paths, idx) {
-    if (defaultLoaded || idx >= paths.length) return;
+    if (defaultLoaded) return;
+    if (idx >= paths.length) {
+        showLoading(false);
+        ui.modelInfo.textContent = '模型: 未找到默认模型';
+        return;
+    }
     const path = paths[idx];
     const name = path.split('/').pop();
     const ext = name.split('.').pop().toLowerCase();

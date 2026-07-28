@@ -55,11 +55,8 @@ const ui = {
     btnExport: document.getElementById('btn-export'),
     btnUpload: document.getElementById('btn-upload'),
     fileUpload: document.getElementById('file-upload'),
-    btnClear: document.getElementById('btn-clear'),
     showTrail: document.getElementById('show-trail'),
     showAxes: document.getElementById('show-axes'),
-    delaySlider: document.getElementById('delay-slider'),
-    delayVal: document.getElementById('delay-val'),
     speedSlider: document.getElementById('speed-slider'),
     speedVal: document.getElementById('speed-val'),
     ikStatus: document.getElementById('ik-status'),
@@ -142,14 +139,14 @@ function updateIkStatus() {
     let s = '空闲';
     if (trajectory.isRecording) s = `录制中 (${trajectory.getSampleCount()} 帧)`;
     else if (ikActive) s = 'IK 激活';
-    else if (trajectory.isPlaying) s = '播放中';
+    else if (trajectory.isPlaying) s = `播放 ${Math.round(trajectory.getProgress() * 100)}%`;
     ui.ikStatus.textContent = `状态: ${s}`;
 }
 
 // ===== 加载模型 (GLB / FBX 两套都支持) =====
-// 解码器路径与 three 同源 (jsdelivr)，避免 gstatic 在国内被墙导致一直转圈
+// 解码器路径改为本地(随项目部署到服务器)，不再依赖 CDN
 const dracoLoader = new DRACOLoader();
-dracoLoader.setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/libs/draco/');
+dracoLoader.setDecoderPath('plugins/three/examples/jsm/libs/draco/');
 
 const gltfLoader = new GLTFLoader();
 gltfLoader.setDRACOLoader(dracoLoader);
@@ -167,11 +164,27 @@ const modelCandidates = [
 let modelLoaded = false;
 let currentModelType = 'gltf';   // 当前已加载的模型格式，用于按钮高亮
 
+// 释放已加载但未挂入场景的模型资源（快速切换时被取代的那次加载）
+function disposeModelObject(obj) {
+    obj.traverse((child) => {
+        if (child.geometry) child.geometry.dispose();
+        const disposeMat = m => {
+            if (!m) return;
+            for (const key in m) {
+                const v = m[key];
+                if (v && v.isTexture) v.dispose();
+            }
+            m.dispose();
+        };
+        if (Array.isArray(child.material)) child.material.forEach(disposeMat);
+        else if (child.material && child.material.dispose) disposeMat(child.material);
+    });
+}
+
 function tryLoadModel(candidates = modelCandidates, idx = 0) {
     if (modelLoaded) return;
     if (idx >= candidates.length) {
-        console.warn('[Model] All candidates failed, using procedural robot');
-        initRobot(null);
+        console.warn('[Model] All candidates failed');
         return;
     }
     const cand = candidates[idx];
@@ -179,9 +192,13 @@ function tryLoadModel(candidates = modelCandidates, idx = 0) {
     console.log(`[Model] Trying ${cand.path} (${cand.type})`);
     loader.load(cand.path,
         (result) => {
-            if (modelLoaded) return;
-            modelLoaded = true;
             const model = cand.type === 'gltf' ? result.scene : result;
+            if (modelLoaded) {
+                // 已被后续切换取代，释放这次加载的资源
+                disposeModelObject(model);
+                return;
+            }
+            modelLoaded = true;
             currentModelType = cand.type;
             updateModelButtons();
             console.log(`[Model] Loaded: ${cand.path}`);
@@ -225,40 +242,12 @@ function updateModelButtons() {
 function initRobot(model, scale = 1.0) {
     document.title = 'TestRobot';
 
-    if (!model) {
-        console.warn('[GLB] No model, using procedural');
-        robot = new RobotArm(scene, 'leader', 0x6ab0ff);
-        robot.group.position.set(0, 0, 0);
-        robot.applyJointAngles(robot.defaultAngles);
-        syncSlidersToRobot();
-        ikSphere = createIkSphere();
-        const ee = robot.getEndEffectorPosition();
-        ikSphere.position.copy(ee);
-        lastIkSpherePos = ee.clone();
-        trajectory = new TrajectoryManager(scene, robot);
-        fetch('models/trajectory.json')
-            .then(r => r.json())
-            .then(data => trajectory.importTrajectory(data))
-            .catch(() => trajectory.generateDemoTrajectory(5));
-        bindUI();
-        return;
-    }
-
-    // 调试：打印模型中所有子物体名称
-    console.log('[GLB] Model children:');
+    // 过滤掉 Max 导出的辅助线
     model.traverse((child) => {
-        console.log(`  ${child.name} (${child.type})`);
-        // 过滤掉 Max 导出的辅助线
         if (child.name.startsWith('Line_')) {
             child.visible = false;
         }
     });
-
-    // 调试：打印模型边界
-    const box = new THREE.Box3().setFromObject(model);
-    const size = box.getSize(new THREE.Vector3());
-    const center = box.getCenter(new THREE.Vector3());
-    console.log(`[GLB] Bounds: size=${size.x.toFixed(2)},${size.y.toFixed(2)},${size.z.toFixed(2)} center=${center.x.toFixed(2)},${center.y.toFixed(2)},${center.z.toFixed(2)}`);
 
     // 查找 Link 链
     const linkNames = Array.from({ length: 8 }, (_, i) => `Link${i}_simple_${i + 1}`);
@@ -269,8 +258,6 @@ function initRobot(model, scale = 1.0) {
         if (idx >= 0) linkTransforms.push({ name: child.name, object: child, index: idx });
     });
     linkTransforms.sort((a, b) => a.index - b.index);
-
-    console.log(`[GLB] Found links: ${linkTransforms.map(l => l.name).join(', ')}`);
 
     // 给所有 Mesh 设置 DoubleSide，去掉反面剔除
     const defaultMat = new THREE.MeshStandardMaterial({
@@ -315,39 +302,27 @@ function initRobot(model, scale = 1.0) {
 
     if (linkTransforms.length >= 2) {
         try {
-            console.log('[init] Creating RobotArm...');
             robot = new RobotArm(scene, 'leader', 0x6ab0ff, linkTransforms);
             robot.group.add(model);
             robot.group.position.set(0, 0, 0);
             robot.applyJointAngles(robot.defaultAngles);
             syncSlidersToRobot();
 
-            console.log('[init] Creating IK sphere...');
             ikSphere = createIkSphere();
             const ee = robot.getEndEffectorPosition();
-            console.log('[init] End effector:', ee);
             ikSphere.position.copy(ee);
             lastIkSpherePos = ee.clone();
 
-            console.log('[init] Creating TrajectoryManager...');
             if (trajectory) trajectory.dispose();
             trajectory = new TrajectoryManager(scene, robot);
 
             // 加载默认轨迹
             fetch('models/trajectory.json')
                 .then(r => r.json())
-                .then(data => {
-                    trajectory.importTrajectory(data);
-                    console.log(`[init] Default trajectory loaded: ${data.duration}s`);
-                })
-                .catch(() => {
-                    trajectory.generateDemoTrajectory(5);
-                    console.log('[init] trajectory.json not found, using demo');
-                });
+                .then(data => trajectory.importTrajectory(data))
+                .catch(() => trajectory.generateDemoTrajectory(5));
 
-            console.log('[init] Calling bindUI...');
             bindUI();
-            console.log('[init] Done!');
         } catch (err) {
             console.error('[init] ERROR:', err);
         }
@@ -385,7 +360,6 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
     mouse.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
     raycaster.setFromCamera(mouse, camera);
     const hits = raycaster.intersectObject(ikSphere);
-    console.log('[Drag] pointerdown, hits=', hits.length, 'spherePos=', ikSphere.position.toArray().map(v=>v.toFixed(3)));
     if (hits.length > 0) {
         isDragging = true;
         controls.enabled = false;
@@ -414,17 +388,12 @@ renderer.domElement.addEventListener('pointerup', () => { isDragging = false; co
 
 // ===== UI 绑定 =====
 function bindUI() {
-    console.log('[bindUI] called');
-    console.log('[bindUI] btnPlay element:', ui.btnPlay);
-    console.log('[bindUI] btnInit element:', ui.btnInit);
-
     if (!ui.btnPlay) {
         console.error('[bindUI] btnPlay not found! Check HTML id="btn-play"');
         return;
     }
 
     ui.btnInit.onclick = () => {
-        console.log('[UI] Init clicked');
         trajectory?.init();
         ikActive = false;
         // 强制回到默认关节位置(trajectory.init 会回到轨迹首帧，这里覆盖为默认)
@@ -439,13 +408,9 @@ function bindUI() {
         updateIkStatus();
     };
     ui.btnPlay.onclick = () => {
-        console.log('[UI] Play clicked! trajectory=', !!trajectory);
-        if (trajectory) {
-            trajectory.play();
-            console.log('[UI] isPlaying=', trajectory.isPlaying);
-        }
+        if (trajectory) { trajectory.play(); updateIkStatus(); }
     };
-    ui.btnStop.onclick = () => { console.log('[UI] Stop clicked'); trajectory?.stop(); };
+    ui.btnStop.onclick = () => { trajectory?.stop(); updateIkStatus(); };
     ui.btnRecord.onclick = () => {
         if (trajectory.isRecording) {
             trajectory.stopRecording();
@@ -482,12 +447,10 @@ function bindUI() {
         reader.readAsText(file);
         e.target.value = ''; // 重置，允许再次上传同一文件
     };
-    ui.btnClear.onclick = () => trajectory.clearTrails();
     ui.showTrail.onchange = () => trajectory.setShowTrail(ui.showTrail.checked);
     trajectory?.setShowTrail(ui.showTrail.checked);
     ui.showAxes.onchange = () => robot.showJointAxes(ui.showAxes.checked);
     robot.showJointAxes(ui.showAxes.checked);
-    ui.delaySlider.oninput = () => { const v = parseFloat(ui.delaySlider.value); ui.delayVal.textContent = v.toFixed(1); };
     ui.speedSlider.oninput = () => { const v = parseFloat(ui.speedSlider.value); ui.speedVal.textContent = v.toFixed(1); trajectory.playbackSpeed = v; };
 
     if (ui.btnModelGlb) ui.btnModelGlb.onclick = () => switchModel('gltf');
@@ -522,6 +485,7 @@ function animate() {
 
         // 播放时隐藏 IK 球
         if (ikSphere) ikSphere.visible = !trajectory.isPlaying;
+        updateIkStatus();
     }
 
     if (trajectory) {
@@ -548,11 +512,12 @@ window.addEventListener('resize', () => {
 function addHint() {
     const hint = document.createElement('div');
     hint.id = 'hint';
-    hint.innerHTML = '拖拽青色圆球 → IK | 右键旋转 | 滚轮缩放';
+    hint.innerHTML = '点击录制拖拽青色圆球 → IK | 右键旋转 | 滚轮缩放';
     document.getElementById('app').appendChild(hint);
 }
 
 // ===== 启动 =====
 createJointSliders();
+addHint();
 tryLoadModel();
 animate();

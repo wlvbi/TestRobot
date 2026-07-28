@@ -248,11 +248,16 @@ export class RobotArm {
         this.scene.remove(this.group);
         this.group.traverse(obj => {
             if (obj.geometry) obj.geometry.dispose();
-            if (Array.isArray(obj.material)) {
-                obj.material.forEach(m => m.dispose());
-            } else if (obj.material && obj.material.dispose) {
-                obj.material.dispose();
-            }
+            const disposeMat = m => {
+                if (!m) return;
+                for (const key in m) {
+                    const v = m[key];
+                    if (v && v.isTexture) v.dispose();
+                }
+                m.dispose();
+            };
+            if (Array.isArray(obj.material)) obj.material.forEach(disposeMat);
+            else if (obj.material && obj.material.dispose) disposeMat(obj.material);
         });
     }
 }
