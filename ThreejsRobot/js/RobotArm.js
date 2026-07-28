@@ -221,7 +221,7 @@ export class RobotArm {
     showJointAxes(show) {
         if (show && !this.axesHelper) {
             this.axesHelper = [];
-            const targetSize = 0.03; // 世界空间目标长度(米)，不受模型内部缩放影响
+            const targetSize = 0.1; // 世界空间目标长度(米)，不受模型内部缩放影响
             for (const joint of this.joints) {
                 const axes = new THREE.AxesHelper(targetSize);
                 // 抵消父级缩放(模型内部 2.54 节点)，使轴在世界里保持 targetSize
@@ -231,6 +231,10 @@ export class RobotArm {
                 if (Math.abs(ws.x) > 1e-6 && Math.abs(ws.y) > 1e-6 && Math.abs(ws.z) > 1e-6) {
                     axes.scale.set(1 / ws.x, 1 / ws.y, 1 / ws.z);
                 }
+                // 始终绘制在最上层，避免被机器人 mesh 遮挡导致看不到
+                axes.renderOrder = 999;
+                const mats = Array.isArray(axes.material) ? axes.material : [axes.material];
+                mats.forEach(m => { m.depthTest = false; m.depthWrite = false; });
                 joint.object.add(axes);
                 this.axesHelper.push(axes);
             }
@@ -244,7 +248,11 @@ export class RobotArm {
         this.scene.remove(this.group);
         this.group.traverse(obj => {
             if (obj.geometry) obj.geometry.dispose();
-            if (obj.material) obj.material.dispose();
+            if (Array.isArray(obj.material)) {
+                obj.material.forEach(m => m.dispose());
+            } else if (obj.material && obj.material.dispose) {
+                obj.material.dispose();
+            }
         });
     }
 }

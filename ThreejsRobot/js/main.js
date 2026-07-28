@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { RobotArm } from './RobotArm.js';
 import { TrajectoryManager } from './TrajectoryManager.js';
 
@@ -65,6 +66,8 @@ const ui = {
     jointSliders: document.getElementById('joint-sliders'),
     fps: document.getElementById('fps'),
     progress: document.getElementById('progress'),
+    btnModelGlb: document.getElementById('btn-model-glb'),
+    btnModelFbx: document.getElementById('btn-model-fbx'),
 };
 
 // ===== 关节滑动条 =====
@@ -143,7 +146,7 @@ function updateIkStatus() {
     ui.ikStatus.textContent = `状态: ${s}`;
 }
 
-// ===== 加载 GLB (Draco) =====
+// ===== 加载模型 (GLB / FBX 两套都支持) =====
 // 解码器路径与 three 同源 (jsdelivr)，避免 gstatic 在国内被墙导致一直转圈
 const dracoLoader = new DRACOLoader();
 dracoLoader.setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/libs/draco/');
@@ -151,29 +154,75 @@ dracoLoader.setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.160.0/examples/
 const gltfLoader = new GLTFLoader();
 gltfLoader.setDRACOLoader(dracoLoader);
 
-let modelLoaded = false;
+const fbxLoader = new FBXLoader();
 
-function tryLoadModel() {
+// 候选模型列表：按顺序尝试，前面的优先。
+// GLB 是米制(无需缩放)；FBX 是厘米(需 ×0.03)。
+const modelCandidates = [
+    { path: 'models/robot_draco.glb', type: 'gltf', scale: 1.0 },
+    { path: 'models/robot.FBX',       type: 'fbx',  scale: 0.03 },
+    { path: 'models/robot.fbx',       type: 'fbx',  scale: 0.03 },
+];
+
+let modelLoaded = false;
+let currentModelType = 'gltf';   // 当前已加载的模型格式，用于按钮高亮
+
+function tryLoadModel(candidates = modelCandidates, idx = 0) {
     if (modelLoaded) return;
-    gltfLoader.load('models/robot_draco.glb',
-        (gltf) => {
+    if (idx >= candidates.length) {
+        console.warn('[Model] All candidates failed, using procedural robot');
+        initRobot(null);
+        return;
+    }
+    const cand = candidates[idx];
+    const loader = cand.type === 'gltf' ? gltfLoader : fbxLoader;
+    console.log(`[Model] Trying ${cand.path} (${cand.type})`);
+    loader.load(cand.path,
+        (result) => {
             if (modelLoaded) return;
             modelLoaded = true;
-            console.log('[GLB] Loaded: models/robot_draco.glb');
-            initRobot(gltf.scene);
+            const model = cand.type === 'gltf' ? result.scene : result;
+            currentModelType = cand.type;
+            updateModelButtons();
+            console.log(`[Model] Loaded: ${cand.path}`);
+            initRobot(model, cand.scale);
         },
         (p) => {
             if (p.total > 0)
                 document.title = `TestRobot - Loading ${Math.round((p.loaded / p.total) * 100)}%`;
         },
         (err) => {
-            console.error('[GLB] Load failed:', err);
-            initRobot(null);
+            console.warn(`[Model] Failed ${cand.path}:`, err);
+            if (!modelLoaded) tryLoadModel(candidates, idx + 1);
         }
     );
 }
 
-function initRobot(model) {
+// 切换模型格式：清理当前场景后加载指定格式
+function switchModel(type) {
+    ikActive = false;
+    isDragging = false;
+    if (ikSphere) {
+        scene.remove(ikSphere);
+        ikSphere.geometry.dispose();
+        ikSphere.material.dispose();
+        ikSphere = null;
+    }
+    if (trajectory) { trajectory.dispose(); trajectory = null; }
+    if (robot) { robot.dispose(); robot = null; }
+    modelLoaded = false;
+    currentModelType = type;
+    updateModelButtons();
+    const cand = modelCandidates.find(c => c.type === type) || modelCandidates[0];
+    tryLoadModel([cand], 0);
+}
+
+function updateModelButtons() {
+    if (ui.btnModelGlb) ui.btnModelGlb.className = 'btn ' + (currentModelType === 'gltf' ? 'blue' : 'gray');
+    if (ui.btnModelFbx) ui.btnModelFbx.className = 'btn ' + (currentModelType === 'fbx' ? 'blue' : 'gray');
+}
+
+function initRobot(model, scale = 1.0) {
     document.title = 'TestRobot';
 
     if (!model) {
@@ -261,7 +310,8 @@ function initRobot(model) {
         }
     });
 
-    // GLB 已是米制（含内部 2.54 节点缩放），约 1m 高，无需再缩放
+    // 缩放：GLB 米制 scale=1.0；FBX 厘米 scale=0.03
+    model.scale.setScalar(scale);
 
     if (linkTransforms.length >= 2) {
         try {
@@ -377,6 +427,8 @@ function bindUI() {
         console.log('[UI] Init clicked');
         trajectory?.init();
         ikActive = false;
+        // 强制回到默认关节位置(trajectory.init 会回到轨迹首帧，这里覆盖为默认)
+        if (robot) robot.resetToInit();
         // 小球归位到末端执行器位置
         if (robot && ikSphere) {
             const ee = robot.getEndEffectorPosition();
@@ -432,10 +484,14 @@ function bindUI() {
     };
     ui.btnClear.onclick = () => trajectory.clearTrails();
     ui.showTrail.onchange = () => trajectory.setShowTrail(ui.showTrail.checked);
+    trajectory?.setShowTrail(ui.showTrail.checked);
     ui.showAxes.onchange = () => robot.showJointAxes(ui.showAxes.checked);
-    robot.showJointAxes(true);
+    robot.showJointAxes(ui.showAxes.checked);
     ui.delaySlider.oninput = () => { const v = parseFloat(ui.delaySlider.value); ui.delayVal.textContent = v.toFixed(1); };
     ui.speedSlider.oninput = () => { const v = parseFloat(ui.speedSlider.value); ui.speedVal.textContent = v.toFixed(1); trajectory.playbackSpeed = v; };
+
+    if (ui.btnModelGlb) ui.btnModelGlb.onclick = () => switchModel('gltf');
+    if (ui.btnModelFbx) ui.btnModelFbx.onclick = () => switchModel('fbx');
 }
 
 // ===== 主循环 =====
