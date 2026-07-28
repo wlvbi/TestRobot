@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+    <meta name="viewport" content="width=device-width, height=device-height, initial-scale=1.0, user-scalable=no, shrink-to-fit=yes">
+    <title>模型展示</title>
+    <link rel="stylesheet" href="css/style.css">
+    <style>
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+        }
+    </style>
+</head>
+<body>
+    <div id="app" style="width:100%; height:100%; position:relative;">
+        <div id="canvas-container" style="width:100%; height:100%; position:absolute; top:0; left:0; z-index:0;"></div>
+
+        <div id="panel" class="panel">
+            <h2>模型展示</h2>
+
+            <div class="section">
+                <div class="section-title">控制</div>
+                <div class="btn-row">
+                    <button id="btn-reset" class="btn blue">重置视角</button>
+                    <button id="btn-auto" class="btn green">自动旋转</button>
+                </div>
+            </div>
+
+            <div class="section">
+                <div class="section-title">显示</div>
+                <label class="toggle">
+                    <input type="checkbox" id="show-grid">
+                    <span>网格</span>
+                </label>
+                <label class="toggle">
+                    <input type="checkbox" id="show-wireframe">
+                    <span>线框</span>
+                </label>
+                <label class="toggle">
+                    <input type="checkbox" id="show-axes">
+                    <span>坐标轴</span>
+                </label>
+            </div>
+
+            <div class="section">
+                <div class="section-title">灯光</div>
+                <label>强度: <span id="light-val">2.0</span>
+                    <input type="range" id="light-slider" min="0" max="5" step="0.1" value="2.0">
+                </label>
+            </div>
+
+            <div class="section">
+                <div class="section-title">模型</div>
+                <div class="btn-row">
+                    <button id="btn-upload" class="btn orange">加载模型</button>
+                </div>
+                <input type="file" id="file-input" accept=".fbx,.glb,.gltf,.obj" style="display:none;">
+                <div class="status" id="model-info">模型: 5代.fbx</div>
+            </div>
+        </div>
+
+        <div id="info" class="info">
+            <div>FPS: <span id="fps">0</span></div>
+            <div>顶点: <span id="vertices">0</span></div>
+            <div>面数: <span id="faces">0</span></div>
+        </div>
+
+        <div id="loading" class="loading">
+            <div class="loading-spinner"></div>
+            <div>加载中...</div>
+            <div class="loading-bar">
+                <div id="loading-progress" class="loading-bar-fill"></div>
+            </div>
+        </div>
+    </div>
+
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+            "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+        }
+    }
+    </script>
+    <script type="module" src="js/main.js"></script>
+</body>
+</html>
