@@ -86,15 +86,10 @@ export class RobotArm {
             this.currentAngles[i - 1] = 0;
         }
 
-        // 末端执行器
+        // 末端执行器：复用模型自身的末端 mesh（原 FBX 中的 Mesh_127），
+        // 不再额外创建球体——米制下球体会被放大到 ~1.3m，尺寸错误
         const lastLink = this.links[this.links.length - 1];
-        const eeMesh = new THREE.Mesh(
-            new THREE.SphereGeometry(0.5, 16, 16),
-            new THREE.MeshStandardMaterial({ color: 0x2196f3, emissive: 0x2196f3, emissiveIntensity: 0.3 })
-        );
-        eeMesh.name = 'EndEffector';
-        lastLink.add(eeMesh);
-        this.endEffector = eeMesh;
+        this.endEffector = lastLink;
 
         this.axesHelper = null;
     }
@@ -226,8 +221,16 @@ export class RobotArm {
     showJointAxes(show) {
         if (show && !this.axesHelper) {
             this.axesHelper = [];
+            const targetSize = 0.03; // 世界空间目标长度(米)，不受模型内部缩放影响
             for (const joint of this.joints) {
-                const axes = new THREE.AxesHelper(0.2);
+                const axes = new THREE.AxesHelper(targetSize);
+                // 抵消父级缩放(模型内部 2.54 节点)，使轴在世界里保持 targetSize
+                joint.object.updateWorldMatrix(true, false);
+                const ws = new THREE.Vector3();
+                joint.object.getWorldScale(ws);
+                if (Math.abs(ws.x) > 1e-6 && Math.abs(ws.y) > 1e-6 && Math.abs(ws.z) > 1e-6) {
+                    axes.scale.set(1 / ws.x, 1 / ws.y, 1 / ws.z);
+                }
                 joint.object.add(axes);
                 this.axesHelper.push(axes);
             }

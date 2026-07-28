@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { RobotArm } from './RobotArm.js';
 import { TrajectoryManager } from './TrajectoryManager.js';
 
@@ -142,46 +143,41 @@ function updateIkStatus() {
     ui.ikStatus.textContent = `状态: ${s}`;
 }
 
-// ===== 加载 FBX =====
-const fbxLoader = new FBXLoader();
-const modelPaths = [
-    'models/robot.FBX',
-    'models/robot.fbx',
-    '../Assets/Models/robot.FBX',
-    '../Assets/Models/robot.fbx',
-];
+// ===== 加载 GLB (Draco) =====
+// 解码器路径与 three 同源 (jsdelivr)，避免 gstatic 在国内被墙导致一直转圈
+const dracoLoader = new DRACOLoader();
+dracoLoader.setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/libs/draco/');
+
+const gltfLoader = new GLTFLoader();
+gltfLoader.setDRACOLoader(dracoLoader);
 
 let modelLoaded = false;
 
-function tryLoadModel(paths, idx) {
+function tryLoadModel() {
     if (modelLoaded) return;
-    if (idx >= paths.length) {
-        console.warn('[FBX] All paths failed, using procedural robot');
-        initRobot(null);
-        return;
-    }
-    fbxLoader.load(paths[idx],
-        (fbx) => {
+    gltfLoader.load('models/robot_draco.glb',
+        (gltf) => {
             if (modelLoaded) return;
             modelLoaded = true;
-            console.log(`[FBX] Loaded: ${paths[idx]}`);
-            initRobot(fbx);
+            console.log('[GLB] Loaded: models/robot_draco.glb');
+            initRobot(gltf.scene);
         },
         (p) => {
             if (p.total > 0)
                 document.title = `TestRobot - Loading ${Math.round((p.loaded / p.total) * 100)}%`;
         },
-        () => {
-            if (!modelLoaded) tryLoadModel(paths, idx + 1);
+        (err) => {
+            console.error('[GLB] Load failed:', err);
+            initRobot(null);
         }
     );
 }
 
-function initRobot(fbx) {
+function initRobot(model) {
     document.title = 'TestRobot';
 
-    if (!fbx) {
-        console.warn('[FBX] No model, using procedural');
+    if (!model) {
+        console.warn('[GLB] No model, using procedural');
         robot = new RobotArm(scene, 'leader', 0x6ab0ff);
         robot.group.position.set(0, 0, 0);
         robot.applyJointAngles(robot.defaultAngles);
@@ -199,9 +195,9 @@ function initRobot(fbx) {
         return;
     }
 
-    // 调试：打印 FBX 模型中所有子物体名称
-    console.log('[FBX] Model children:');
-    fbx.traverse((child) => {
+    // 调试：打印模型中所有子物体名称
+    console.log('[GLB] Model children:');
+    model.traverse((child) => {
         console.log(`  ${child.name} (${child.type})`);
         // 过滤掉 Max 导出的辅助线
         if (child.name.startsWith('Line_')) {
@@ -210,35 +206,42 @@ function initRobot(fbx) {
     });
 
     // 调试：打印模型边界
-    const box = new THREE.Box3().setFromObject(fbx);
+    const box = new THREE.Box3().setFromObject(model);
     const size = box.getSize(new THREE.Vector3());
     const center = box.getCenter(new THREE.Vector3());
-    console.log(`[FBX] Bounds: size=${size.x.toFixed(2)},${size.y.toFixed(2)},${size.z.toFixed(2)} center=${center.x.toFixed(2)},${center.y.toFixed(2)},${center.z.toFixed(2)}`);
+    console.log(`[GLB] Bounds: size=${size.x.toFixed(2)},${size.y.toFixed(2)},${size.z.toFixed(2)} center=${center.x.toFixed(2)},${center.y.toFixed(2)},${center.z.toFixed(2)}`);
 
     // 查找 Link 链
     const linkNames = Array.from({ length: 8 }, (_, i) => `Link${i}_simple_${i + 1}`);
     let linkTransforms = [];
 
-    fbx.traverse((child) => {
+    model.traverse((child) => {
         const idx = linkNames.indexOf(child.name);
         if (idx >= 0) linkTransforms.push({ name: child.name, object: child, index: idx });
     });
     linkTransforms.sort((a, b) => a.index - b.index);
 
-    console.log(`[FBX] Found links: ${linkTransforms.map(l => l.name).join(', ')}`);
+    console.log(`[GLB] Found links: ${linkTransforms.map(l => l.name).join(', ')}`);
 
-    // 给所有无材质的 Mesh 加默认材质
+    // 给所有 Mesh 设置 DoubleSide，去掉反面剔除
     const defaultMat = new THREE.MeshStandardMaterial({
         color: 0x888899,
         metalness: 0.4,
         roughness: 0.5,
+        side: THREE.DoubleSide,
     });
-    fbx.traverse((child) => {
+    model.traverse((child) => {
         if (child.isMesh) {
             if (!child.material || child.material.length === 0) {
                 child.material = defaultMat;
+            } else {
+                // 统一设置 DoubleSide
+                if (Array.isArray(child.material)) {
+                    child.material.forEach(m => { m.side = THREE.DoubleSide; });
+                } else {
+                    child.material.side = THREE.DoubleSide;
+                }
             }
-            child.material.side = THREE.DoubleSide;
             child.castShadow = true;
             child.receiveShadow = true;
             // 修复镜像模型法线反面问题
@@ -258,14 +261,13 @@ function initRobot(fbx) {
         }
     });
 
-    // 缩放 0.01
-    fbx.scale.setScalar(0.03);
+    // GLB 已是米制（含内部 2.54 节点缩放），约 1m 高，无需再缩放
 
     if (linkTransforms.length >= 2) {
         try {
             console.log('[init] Creating RobotArm...');
             robot = new RobotArm(scene, 'leader', 0x6ab0ff, linkTransforms);
-            robot.group.add(fbx);
+            robot.group.add(model);
             robot.group.position.set(0, 0, 0);
             robot.applyJointAngles(robot.defaultAngles);
             syncSlidersToRobot();
@@ -300,7 +302,7 @@ function initRobot(fbx) {
             console.error('[init] ERROR:', err);
         }
     } else {
-        console.warn('[FBX] No links found');
+        console.warn('[GLB] No links found');
     }
 }
 
@@ -496,5 +498,5 @@ function addHint() {
 
 // ===== 启动 =====
 createJointSliders();
-tryLoadModel(modelPaths, 0);
+tryLoadModel();
 animate();
