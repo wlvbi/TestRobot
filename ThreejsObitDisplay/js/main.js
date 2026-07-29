@@ -4,6 +4,7 @@ import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
 
 const dracoLoader = new DRACOLoader();
 // 解码器改用本地(随项目部署)，与 plugins/three 一致，离线/服务器可用
@@ -24,7 +25,23 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 2.0;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
 container.appendChild(renderer.domElement);
+
+// ===== HDR 环境贴图 (IBL 光照) =====
+new RGBELoader()
+    .load('assets/env.hdr', (texture) => {
+        texture.mapping = THREE.EquirectangularReflectionMapping;
+        const pmremGenerator = new THREE.PMREMGenerator(renderer);
+        pmremGenerator.compileEquirectangularShader();
+        const envMap = pmremGenerator.fromEquirectangular(texture).texture;
+        scene.environment = envMap;
+        console.log('[HDR] Environment map loaded');
+        texture.dispose();
+        pmremGenerator.dispose();
+    }, undefined, (err) => {
+        console.warn('[HDR] Failed to load env.hdr:', err);
+    });
 
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
@@ -33,11 +50,11 @@ controls.autoRotate = true;
 controls.autoRotateSpeed = 1.0;
 controls.target.set(0, 0, 0);
 
-// ===== 灯光 =====
-const ambientLight = new THREE.AmbientLight(0xffffff, 3.0);
+// ===== 灯光 (环境贴图提供主光，灯光作为补充) =====
+const ambientLight = new THREE.AmbientLight(0xffffff, 1.5);
 scene.add(ambientLight);
 
-const dirLight = new THREE.DirectionalLight(0xffffff, 5.0);
+const dirLight = new THREE.DirectionalLight(0xffffff, 2.5);
 dirLight.position.set(5, 8, 5);
 dirLight.castShadow = true;
 dirLight.shadow.mapSize.set(1024, 1024);
@@ -61,6 +78,7 @@ const groundMat = new THREE.MeshStandardMaterial({
 const ground = new THREE.Mesh(groundGeo, groundMat);
 ground.rotation.x = -Math.PI / 2;
 ground.receiveShadow = true;
+ground.visible = false;
 scene.add(ground);
 
 const gridHelper = new THREE.GridHelper(50, 50, 0x334466, 0x223344);
@@ -205,7 +223,15 @@ function setupModel(model) {
             child.castShadow = true;
             child.receiveShadow = true;
             const mats = Array.isArray(child.material) ? child.material : [child.material];
-            mats.forEach(m => { if (m) m.side = THREE.DoubleSide; });
+            mats.forEach(m => {
+                if (!m) return;
+                m.side = THREE.DoubleSide;
+                // 增强金属质感
+                if (m.isMeshStandardMaterial || m.isMeshPhysicalMaterial) {
+                    if (m.metalness < 0.3) m.metalness = 0.7;
+                    if (m.roughness > 0.7) m.roughness = 0.3;
+                }
+            });
             // 修复镜像模型法线反面问题
             const worldScale = new THREE.Vector3();
             child.getWorldScale(worldScale);
@@ -465,8 +491,7 @@ ui.btnAuto.textContent = '停止旋转';
 // 尝试加载默认模型（优先 GLB）
 const modelCandidates = [
     'model/five_opt.glb',
-    'model/five.glb',
-    'model/five.fbx',
+    'model/kuavonew_draco.glb'
 ];
 let defaultLoaded = false;
 
