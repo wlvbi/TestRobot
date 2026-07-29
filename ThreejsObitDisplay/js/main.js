@@ -51,10 +51,10 @@ controls.autoRotateSpeed = 1.0;
 controls.target.set(0, 0, 0);
 
 // ===== 灯光 (环境贴图提供主光，灯光作为补充) =====
-const ambientLight = new THREE.AmbientLight(0xffffff, 1.5);
+const ambientLight = new THREE.AmbientLight(0xffffff, 0.15);
 scene.add(ambientLight);
 
-const dirLight = new THREE.DirectionalLight(0xffffff, 2.5);
+const dirLight = new THREE.DirectionalLight(0xffffff, 0.25);
 dirLight.position.set(5, 8, 5);
 dirLight.castShadow = true;
 dirLight.shadow.mapSize.set(1024, 1024);
@@ -183,6 +183,23 @@ function showError(msg) {
     alert(msg);
 }
 
+function resetLighting(defaultVal) {
+    if (defaultVal === undefined) defaultVal = 0.1;
+    ui.lightSlider.value = defaultVal;
+    ui.lightVal.textContent = defaultVal.toFixed(1);
+    dirLight.intensity = defaultVal * 2.5;
+    ambientLight.intensity = defaultVal * 1.5;
+    // 同步更新材质环境反射强度
+    if (currentModel) {
+        currentModel.traverse((child) => {
+            if (child.isMesh) {
+                const mats = Array.isArray(child.material) ? child.material : [child.material];
+                mats.forEach(m => { if (m && m.envMapIntensity !== undefined) m.envMapIntensity = defaultVal * 3.0; });
+            }
+        });
+    }
+}
+
 function updateInfo() {
     ui.vertices.textContent = modelVertices.toLocaleString();
     ui.faces.textContent = modelFaces.toLocaleString();
@@ -209,13 +226,16 @@ function disposeObject(obj) {
     });
 }
 
-function setupModel(model) {
+function setupModel(model, lightVal) {
     // 移除旧模型
     if (currentModel) {
         disposeObject(currentModel);
         scene.remove(currentModel);
         originalMaterials.clear();
     }
+
+    // 重置灯光到默认值
+    // (moved below so currentModel is already set)
 
     // 设置阴影 + DoubleSide（兼容数组材质）并保存原始材质
     model.traverse((child) => {
@@ -226,10 +246,11 @@ function setupModel(model) {
             mats.forEach(m => {
                 if (!m) return;
                 m.side = THREE.DoubleSide;
-                // 增强金属质感
+                // 强金属质感
                 if (m.isMeshStandardMaterial || m.isMeshPhysicalMaterial) {
-                    if (m.metalness < 0.3) m.metalness = 0.7;
-                    if (m.roughness > 0.7) m.roughness = 0.3;
+                    m.metalness = 0.9;
+                    m.roughness = 0.15;
+                    m.envMapIntensity = 3.0;
                 }
             });
             // 修复镜像模型法线反面问题
@@ -252,6 +273,9 @@ function setupModel(model) {
 
     currentModel = model;
     scene.add(model);
+
+    // 重置灯光到默认值
+    resetLighting(lightVal);
 
     // 统计
     const stats = countMeshStats(model);
@@ -431,6 +455,15 @@ ui.lightSlider.addEventListener('input', (e) => {
     ui.lightVal.textContent = val.toFixed(1);
     dirLight.intensity = val * 2.5;
     ambientLight.intensity = val * 1.5;
+    // 环境贴图反射强度随滑动条变化
+    if (currentModel) {
+        currentModel.traverse((child) => {
+            if (child.isMesh) {
+                const mats = Array.isArray(child.material) ? child.material : [child.material];
+                mats.forEach(m => { if (m && m.envMapIntensity !== undefined) m.envMapIntensity = val * 3.0; });
+            }
+        });
+    }
 });
 
 // 拖放支持
@@ -489,10 +522,11 @@ ui.btnAuto.classList.add('active');
 ui.btnAuto.textContent = '停止旋转';
 
 // 尝试加载默认模型（优先 GLB）
-const modelCandidates = [
-    'model/five_opt.glb',
-    'model/kuavonew_draco.glb'
-];
+const modelLightConfig = {
+    'model/five_opt.glb': 0.5,
+    'model/kuavonew_draco.glb': 0.1,
+};
+const modelCandidates = Object.keys(modelLightConfig);
 let defaultLoaded = false;
 
 function tryLoadDefault(paths, idx) {
@@ -521,7 +555,7 @@ function tryLoadDefault(paths, idx) {
             if (defaultLoaded) return;
             defaultLoaded = true;
             const model = result.scene || result;
-            setupModel(model);
+            setupModel(model, modelLightConfig[path]);
         },
         (progress) => {
             if (progress.total > 0) updateProgress((progress.loaded / progress.total) * 100);
