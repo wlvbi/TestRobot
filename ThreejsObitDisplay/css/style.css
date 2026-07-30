@@ -162,6 +162,70 @@ body {
     margin: 2px 0;
 }
 
+/* 相机控制面板 */
+.panel-right {
+    position: absolute;
+    top: 100px;
+    right: 16px;
+    width: 260px;
+    background: rgba(20, 22, 40, 0.92);
+    border: 1px solid rgba(100, 120, 180, 0.3);
+    border-radius: 10px;
+    padding: 14px;
+    backdrop-filter: blur(8px);
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
+    max-height: calc(100vh - 120px);
+    overflow-y: auto;
+    z-index: 10;
+}
+
+.panel-right h3 {
+    font-size: 14px;
+    margin-bottom: 10px;
+    color: #6ab0ff;
+    border-bottom: 1px solid rgba(100, 120, 180, 0.2);
+    padding-bottom: 6px;
+}
+
+.cam-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 5px;
+    font-size: 12px;
+}
+
+.cam-row .cam-label {
+    width: 18px;
+    color: #88aacc;
+    font-weight: 600;
+    flex-shrink: 0;
+    text-align: center;
+}
+
+.cam-row input[type="range"] {
+    flex: 1;
+    margin: 0;
+}
+
+.cam-row .cam-val {
+    width: 48px;
+    text-align: right;
+    color: #aaa;
+    flex-shrink: 0;
+    font-family: "Consolas", monospace;
+}
+
+.cam-group {
+    margin-bottom: 10px;
+}
+
+.cam-group-title {
+    font-size: 11px;
+    color: #666;
+    margin-bottom: 4px;
+}
+
 /* 加载界面 */
 .loading {
     position: absolute;

@@ -1,14 +1,13 @@
 import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
-import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
-import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
+import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
+import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 
 const dracoLoader = new DRACOLoader();
-// 解码器改用本地(随项目部署)，与 plugins/three 一致，离线/服务器可用
-dracoLoader.setDecoderPath('plugins/three/examples/jsm/libs/draco/');
+dracoLoader.setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/libs/draco/');
 
 // ===== 场景 =====
 const container = document.getElementById('canvas-container');
@@ -49,6 +48,41 @@ controls.dampingFactor = 0.08;
 controls.autoRotate = true;
 controls.autoRotateSpeed = 1.0;
 controls.target.set(0, 0, 0);
+
+// ===== 三指缩放（iPad） =====
+let touch3StartY = 0;
+let touch3Active = false;
+
+renderer.domElement.addEventListener('touchstart', (e) => {
+    if (e.touches.length === 3) {
+        e.preventDefault();
+        touch3Active = true;
+        touch3StartY = (e.touches[0].clientY + e.touches[1].clientY + e.touches[2].clientY) / 3;
+        controls.enabled = false;
+    }
+}, { passive: false });
+
+renderer.domElement.addEventListener('touchmove', (e) => {
+    if (touch3Active && e.touches.length === 3) {
+        e.preventDefault();
+        const y = (e.touches[0].clientY + e.touches[1].clientY + e.touches[2].clientY) / 3;
+        const delta = y - touch3StartY;
+        touch3StartY = y;
+        // 上滑放大，下滑缩小
+        const factor = 1 + delta * 0.005;
+        const dir = new THREE.Vector3().subVectors(camera.position, controls.target);
+        dir.multiplyScalar(factor);
+        camera.position.copy(controls.target).add(dir);
+    }
+}, { passive: false });
+
+renderer.domElement.addEventListener('touchend', (e) => {
+    if (touch3Active && e.touches.length < 3) {
+        touch3Active = false;
+        // 等 OrbitControls 内部状态清理完再恢复
+        requestAnimationFrame(() => { controls.enabled = true; });
+    }
+});
 
 // ===== 灯光 (环境贴图提供主光，灯光作为补充) =====
 const ambientLight = new THREE.AmbientLight(0xffffff, 0.15);
@@ -114,7 +148,72 @@ const ui = {
     faces: document.getElementById('faces'),
     loading: document.getElementById('loading'),
     loadingProgress: document.getElementById('loading-progress'),
+    // 相机控制
+    camPx: document.getElementById('cam-px'), camPxVal: document.getElementById('cam-px-val'),
+    camPy: document.getElementById('cam-py'), camPyVal: document.getElementById('cam-py-val'),
+    camPz: document.getElementById('cam-pz'), camPzVal: document.getElementById('cam-pz-val'),
+    camTx: document.getElementById('cam-tx'), camTxVal: document.getElementById('cam-tx-val'),
+    camTy: document.getElementById('cam-ty'), camTyVal: document.getElementById('cam-ty-val'),
+    camTz: document.getElementById('cam-tz'), camTzVal: document.getElementById('cam-tz-val'),
+    camZoom: document.getElementById('cam-zoom'), camZoomVal: document.getElementById('cam-zoom-val'),
+    btnCamReset: document.getElementById('btn-cam-reset'),
 };
+
+// ===== 相机 UI 控制 =====
+const camDefaults = { px: 2, py: 1.5, pz: 3, tx: 0, ty: 0, tz: 0 };
+
+function syncCameraUI() {
+    ui.camPx.value = camera.position.x.toFixed(1);
+    ui.camPxVal.textContent = camera.position.x.toFixed(1);
+    ui.camPy.value = camera.position.y.toFixed(1);
+    ui.camPyVal.textContent = camera.position.y.toFixed(1);
+    ui.camPz.value = camera.position.z.toFixed(1);
+    ui.camPzVal.textContent = camera.position.z.toFixed(1);
+    ui.camTx.value = controls.target.x.toFixed(1);
+    ui.camTxVal.textContent = controls.target.x.toFixed(1);
+    ui.camTy.value = controls.target.y.toFixed(1);
+    ui.camTyVal.textContent = controls.target.y.toFixed(1);
+    ui.camTz.value = controls.target.z.toFixed(1);
+    ui.camTzVal.textContent = controls.target.z.toFixed(1);
+    // 同步缩放（相机到目标点距离）
+    const dist = camera.position.distanceTo(controls.target);
+    ui.camZoom.value = dist.toFixed(1);
+    ui.camZoomVal.textContent = dist.toFixed(1);
+}
+
+function bindCameraSlider(slider, valEl, onChange) {
+    slider.addEventListener('input', () => {
+        const v = parseFloat(slider.value);
+        valEl.textContent = v.toFixed(1);
+        onChange(v);
+    });
+}
+
+bindCameraSlider(ui.camPx, ui.camPxVal, v => { camera.position.x = v; });
+bindCameraSlider(ui.camPy, ui.camPyVal, v => { camera.position.y = v; });
+bindCameraSlider(ui.camPz, ui.camPzVal, v => { camera.position.z = v; });
+bindCameraSlider(ui.camTx, ui.camTxVal, v => { controls.target.x = v; });
+bindCameraSlider(ui.camTy, ui.camTyVal, v => { controls.target.y = v; });
+bindCameraSlider(ui.camTz, ui.camTzVal, v => { controls.target.z = v; });
+
+ui.camZoom.addEventListener('input', () => {
+    const dist = parseFloat(ui.camZoom.value);
+    ui.camZoomVal.textContent = dist.toFixed(1);
+    // 沿当前方向缩放（保持目标点不变）
+    const dir = new THREE.Vector3().subVectors(camera.position, controls.target).normalize();
+    camera.position.copy(controls.target).addScaledVector(dir, dist);
+});
+
+ui.btnCamReset.addEventListener('click', () => {
+    if (currentModel) {
+        fitCameraToModel(currentModel);
+    } else {
+        camera.position.set(camDefaults.px, camDefaults.py, camDefaults.pz);
+        controls.target.set(camDefaults.tx, camDefaults.ty, camDefaults.tz);
+        controls.update();
+    }
+    syncCameraUI();
+});
 
 // ===== 工具函数 =====
 function countMeshStats(object) {
@@ -295,6 +394,14 @@ function setupModel(model, lightVal) {
     showLoading(false);
 }
 
+// 按文件名查找灯光配置
+function getLightConfig(filename) {
+    for (const [path, val] of Object.entries(modelLightConfig)) {
+        if (path.endsWith(filename)) return val;
+    }
+    return undefined; // 使用默认值
+}
+
 function loadFBX(url, filename) {
     showLoading(true);
     updateProgress(0);
@@ -304,7 +411,7 @@ function loadFBX(url, filename) {
         url,
         (fbx) => {
             ui.modelInfo.textContent = `模型: ${filename}`;
-            setupModel(fbx);
+            setupModel(fbx, getLightConfig(filename));
         },
         (progress) => {
             if (progress.total > 0) {
@@ -328,7 +435,7 @@ function loadGLTF(url, filename) {
         url,
         (gltf) => {
             ui.modelInfo.textContent = `模型: ${filename}`;
-            setupModel(gltf.scene);
+            setupModel(gltf.scene, getLightConfig(filename));
         },
         (progress) => {
             if (progress.total > 0) {
@@ -351,7 +458,7 @@ function loadOBJ(url, filename) {
         url,
         (obj) => {
             ui.modelInfo.textContent = `模型: ${filename}`;
-            setupModel(obj);
+            setupModel(obj, getLightConfig(filename));
         },
         (progress) => {
             if (progress.total > 0) {
@@ -416,10 +523,11 @@ ui.btnReset.addEventListener('click', () => {
     if (currentModel) {
         fitCameraToModel(currentModel);
     } else {
-        camera.position.set(2, 1.5, 3);
-        controls.target.set(0, 0, 0);
+        camera.position.set(camDefaults.px, camDefaults.py, camDefaults.pz);
+        controls.target.set(camDefaults.tx, camDefaults.ty, camDefaults.tz);
     }
     controls.update();
+    syncCameraUI();
 });
 
 ui.btnAuto.addEventListener('click', () => {
@@ -512,6 +620,8 @@ function updateFps() {
 function animate() {
     requestAnimationFrame(animate);
     controls.update();
+    // 鼠标拖拽后同步相机 UI
+    syncCameraUI();
     renderer.render(scene, camera);
     updateFps();
 }
@@ -523,8 +633,8 @@ ui.btnAuto.textContent = '停止旋转';
 
 // 尝试加载默认模型（优先 GLB）
 const modelLightConfig = {
+    'model/kuavo1new_draco.glb': 0.1,
     'model/five_opt.glb': 0.5,
-    'model/kuavonew_draco.glb': 0.1,
 };
 const modelCandidates = Object.keys(modelLightConfig);
 let defaultLoaded = false;

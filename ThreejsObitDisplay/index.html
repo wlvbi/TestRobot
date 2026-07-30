@@ -69,6 +69,57 @@
             <div>面数: <span id="faces">0</span></div>
         </div>
 
+        <div id="camera-panel" class="panel-right">
+            <h3>📷 相机</h3>
+            <div class="cam-group">
+                <div class="cam-group-title">位置</div>
+                <div class="cam-row">
+                    <span class="cam-label">X</span>
+                    <input type="range" id="cam-px" min="-10" max="10" step="0.1" value="2">
+                    <span class="cam-val" id="cam-px-val">2.0</span>
+                </div>
+                <div class="cam-row">
+                    <span class="cam-label">Y</span>
+                    <input type="range" id="cam-py" min="-10" max="10" step="0.1" value="1.5">
+                    <span class="cam-val" id="cam-py-val">1.5</span>
+                </div>
+                <div class="cam-row">
+                    <span class="cam-label">Z</span>
+                    <input type="range" id="cam-pz" min="-10" max="10" step="0.1" value="3">
+                    <span class="cam-val" id="cam-pz-val">3.0</span>
+                </div>
+            </div>
+            <div class="cam-group">
+                <div class="cam-group-title">目标点</div>
+                <div class="cam-row">
+                    <span class="cam-label">X</span>
+                    <input type="range" id="cam-tx" min="-10" max="10" step="0.1" value="0">
+                    <span class="cam-val" id="cam-tx-val">0.0</span>
+                </div>
+                <div class="cam-row">
+                    <span class="cam-label">Y</span>
+                    <input type="range" id="cam-ty" min="-10" max="10" step="0.1" value="0">
+                    <span class="cam-val" id="cam-ty-val">0.0</span>
+                </div>
+                <div class="cam-row">
+                    <span class="cam-label">Z</span>
+                    <input type="range" id="cam-tz" min="-10" max="10" step="0.1" value="0">
+                    <span class="cam-val" id="cam-tz-val">0.0</span>
+                </div>
+            </div>
+            <div class="cam-group">
+                <div class="cam-group-title">缩放</div>
+                <div class="cam-row">
+                    <span class="cam-label">Z</span>
+                    <input type="range" id="cam-zoom" min="0.5" max="20" step="0.1" value="3">
+                    <span class="cam-val" id="cam-zoom-val">3.0</span>
+                </div>
+            </div>
+            <div class="btn-row">
+                <button id="btn-cam-reset" class="btn blue">重置相机</button>
+            </div>
+        </div>
+
         <div id="loading" class="loading">
             <div class="loading-spinner"></div>
             <div>加载中...</div>
@@ -78,14 +129,6 @@
         </div>
     </div>
 
-    <script type="importmap">
-    {
-        "imports": {
-            "three": "./plugins/three/build/three.module.js",
-            "three/addons/": "./plugins/three/examples/jsm/"
-        }
-    }
-    </script>
     <script type="module" src="js/main.js"></script>
 </body>
 </html>
